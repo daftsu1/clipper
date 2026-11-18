@@ -129,6 +129,10 @@ Cada evento queda en `clipper.log` (junto al programa).
 - **El atajo no responde:** otra aplicación lo tiene registrado o se traga la tecla (Overwolf, NVIDIA Overlay, software del teclado…). Cámbialo en *Configuración*.
   Cada pulsación queda en el log («atajo … pulsado (primer plano: …)»): si no aparece, la tecla no llegó a Clipper.
 - **La ventana quedó en blanco tras reiniciar:** ciérrala y ábrela de nuevo (el puerto y el token cambian en cada arranque).
+- **Un clip de juego sale en «cámara lenta» (imagen que casi no cambia) aunque el audio va bien:** pasa cuando un juego toma la pantalla *después* de que Clipper empezara a capturar:
+  la captura sigue viva pero recibe solo 1-2 imágenes nuevas por segundo. Clipper lo detecta solo (cada ~20 s, solo con un juego a pantalla completa) y recrea la captura; queda en el log como
+  `captura congelada (el grabador repite imagen …); la reinicio`. Los clips guardados *antes* de que se detectara conservan el defecto. Si un clip sale así de forma repetida, abre un issue con el log.
+- **El audio del clip sale con cortes de ~0,15-0,4 s en todas las pistas a la vez (versiones anteriores a la 0.1.1):** ffmpeg se atascaba unos instantes en juegos que saturan la GPU y el mezclador descartaba audio. Corregido.
 - **Va a tirones o resta FPS:** si usas `libx264` (CPU), baja los FPS o el bitrate, o usa el codificador de tu GPU.
 
 ## Prueba con AMD (ayúdanos)

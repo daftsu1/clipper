@@ -244,10 +244,16 @@ impl Recorder {
         if cfg.encoder == "auto" {
             log(&paths.log, &encoding::detection_note());
         }
+        // CLIPPER_TEST_STATIC_VIDEO: solo para pruebas (NVENC): una imagen fija en vez de la pantalla, para simular una captura congelada.
+        let vsrc = if std::env::var_os("CLIPPER_TEST_STATIC_VIDEO").is_some() {
+            format!("color=c=0x203040:s=1920x1080:r={}", cfg.fps)
+        } else {
+            format!("ddagrab=output_idx={}:framerate={}:draw_mouse={}", cfg.monitor, cfg.fps, mouse)
+        };
         let mut args: Vec<String> = vec![
             "-hide_banner".into(), "-loglevel".into(), "warning".into(), "-y".into(),
             "-f".into(), "lavfi".into(), "-i".into(),
-            format!("ddagrab=output_idx={}:framerate={}:draw_mouse={}", cfg.monitor, cfg.fps, mouse),
+            vsrc,
         ];
         args.extend(aud_in);
         args.extend(["-map", "0:v"].map(String::from));
@@ -442,6 +448,89 @@ fn parse_hotkey(cfg: &Config, paths: &Paths) -> HotKey {
     }
 }
 
+/// Cuenta los fotogramas REALMENTE distintos que salen de ffmpeg con esos argumentos de entrada y filtro
+/// (`mpdecimate` descarta los casi idénticos). None si ffmpeg falla o tarda más de `limit`.
+fn count_distinct(ffmpeg: &Path, args: &[String], limit: Duration) -> Option<u32> {
+    let log_file = std::env::temp_dir().join(format!("clipper_chk_{}_{}.txt", std::process::id(), chrono::Local::now().timestamp_millis()));
+    let f = File::create(&log_file).ok()?;
+    let mut child = silent_cmd(ffmpeg)
+        .args(["-hide_banner", "-nostats", "-loglevel", "info"])
+        .args(args)
+        .args(["-f", "null", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(f)
+        .spawn()
+        .ok()?;
+    let t0 = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if t0.elapsed() > limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(&log_file);
+                return None;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(40)),
+            Err(_) => return None,
+        }
+    }
+    let txt = fs::read(&log_file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let _ = fs::remove_file(&log_file);
+    Some(txt.lines().filter(|l| l.contains("pts_time:")).count() as u32)
+}
+
+const DECIMATE: &str = "scale=480:270,mpdecimate=hi=200:lo=100:frac=0.15,showinfo";
+
+/// Veredicto de «captura congelada»: el grabador repite imagen (pocos FPS reales) mientras una captura nueva y
+/// breve de la misma pantalla sí ve cambios. Devuelve (FPS del grabador, FPS de la pantalla) si es el caso.
+/// Una pantalla realmente quieta (menú, carga) da pocos FPS en ambos y NO se considera avería.
+fn frozen_verdict(rec_distinct: u32, seg_secs: f64, probe_distinct: u32, probe_secs: f64) -> Option<(f64, f64)> {
+    let (rec, scr) = (rec_distinct as f64 / seg_secs, probe_distinct as f64 / probe_secs);
+    if rec < 6.0 && scr >= 12.0 { Some((rec, scr)) } else { None }
+}
+
+/// Un juego que toma la pantalla después de que empezara la captura puede dejarla en «cámara lenta» (1-2 imágenes
+/// nuevas por segundo) aunque ffmpeg siga vivo y escribiendo segmentos: el vigilante normal no lo ve. Aquí se compara
+/// el último segmento grabado con una captura nueva de 1,5 s de la misma pantalla.
+fn frozen_capture(cfg: &Config, paths: &Paths) -> Option<String> {
+    let mut segs: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(&paths.buf_dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".mkv"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    if segs.len() < 3 {
+        return None;
+    }
+    segs.sort_by_key(|s| s.0);
+    let seg = &segs[segs.len() - 2].1; // el penúltimo está completo; el último aún se escribe
+    let rec = count_distinct(
+        &paths.ffmpeg,
+        &["-i".into(), seg.to_string_lossy().into_owned(), "-vf".into(), DECIMATE.into()],
+        Duration::from_secs(8),
+    )?;
+    if rec * 10 > cfg.fps * cfg.segment_seconds {
+        return None; // más del 10 % de fotogramas distintos: el grabador va bien
+    }
+    let probe = count_distinct(
+        &paths.ffmpeg,
+        &[
+            "-f".into(), "lavfi".into(), "-i".into(), format!("ddagrab=output_idx={}:framerate=30", cfg.monitor),
+            "-t".into(), "1.5".into(), "-vf".into(), format!("hwdownload,format=bgra,{DECIMATE}"),
+        ],
+        Duration::from_secs(8),
+    )?;
+    let verdict = frozen_verdict(rec, cfg.segment_seconds as f64, probe, 1.5);
+    if verdict.is_none() {
+        // grabador lento pero la pantalla también está quieta: no es una avería, solo se deja constancia
+        log(&paths.log, &format!("captura lenta pero sin avería: grabador {:.1} FPS, pantalla {:.0} FPS", rec as f64 / cfg.segment_seconds as f64, probe as f64 / 1.5));
+    }
+    let (r, s) = verdict?;
+    Some(format!("el grabador repite imagen ({r:.1} FPS reales) pero la pantalla cambia ({s:.0} FPS)"))
+}
+
 /// Segundos de búfer disponibles ahora (segmentos completos × duración), sin pasar del objetivo.
 fn buffered_secs(paths: &Paths, cfg: &Config) -> u32 {
     let n = fs::read_dir(&paths.buf_dir)
@@ -508,7 +597,12 @@ fn main() {
 
     // Instancia única. Si ya hay una, esta ejecución solo abre la ventana de la que está viva.
     unsafe {
-        let _ = CreateMutexW(None, true, w!("Local\\ClipperRecorderRs"));
+        // CLIPPER_TEST_INSTANCE: solo para pruebas; permite una segunda instancia aislada junto a la real.
+        let mutex_name = windows::core::HSTRING::from(match std::env::var("CLIPPER_TEST_INSTANCE") {
+            Ok(n) if !n.is_empty() => format!("Local\\ClipperRecorderRs_{n}"),
+            _ => "Local\\ClipperRecorderRs".to_string(),
+        });
+        let _ = CreateMutexW(None, true, &mutex_name);
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(url) = fs::read_to_string(dir.join("ui_live.txt")) {
                 webui::open_url(&dir, url.trim());
@@ -555,6 +649,10 @@ fn main() {
     let mut last_try = Instant::now() - Duration::from_secs(60);
     let mut hk_id = hotkey.id();
     let mut last_health = Instant::now();
+    let (frozen_tx, frozen_rx) = std::sync::mpsc::channel::<Option<String>>();
+    let mut frozen_inflight = false;
+    let mut last_frozen_check = Instant::now();
+    let force_frozen_check = std::env::var_os("CLIPPER_TEST_FORCE_CHECK").is_some(); // pruebas: comprobar aunque no haya juego
     let mut last_metrics = Instant::now() - Duration::from_secs(10);
     let mut last_open = Instant::now() - Duration::from_secs(10);
     let mut fail_count = 0u32;
@@ -660,6 +758,35 @@ fn main() {
                 last_try = Instant::now() - Duration::from_secs(60);
             }
         }
+        // Captura «congelada»: ffmpeg vivo y escribiendo segmentos, pero repitiendo imagen. La comprobación
+        // (analizar un segmento y capturar 1,5 s aparte) corre en otro hilo y solo si hay un juego a pantalla completa.
+        while let Ok(res) = frozen_rx.try_recv() {
+            frozen_inflight = false;
+            if let (Some(reason), true) = (res, running) {
+                log(&paths.log, &format!("captura congelada ({reason}); la reinicio"));
+                if let Some(old) = rec.take() {
+                    old.stop();
+                }
+                running = false;
+                webui::set_state("restarting");
+                last_try = Instant::now() - Duration::from_secs(60);
+                last_frozen_check = Instant::now();
+            }
+        }
+        if running
+            && !frozen_inflight
+            && last_frozen_check.elapsed() > Duration::from_secs(20)
+            && rec.as_ref().map(|r| r.started.elapsed() > Duration::from_secs(25)).unwrap_or(false)
+        {
+            last_frozen_check = Instant::now();
+            if force_frozen_check || audio::fullscreen_game_exe().is_some() {
+                frozen_inflight = true;
+                let (c, p, tx) = (cfg.clone(), paths.clone(), frozen_tx.clone());
+                thread::spawn(move || {
+                    let _ = tx.send(frozen_capture(&c, &p));
+                });
+            }
+        }
         if !running && last_try.elapsed() > Duration::from_secs(10) {
             last_try = Instant::now();
             if let Some(old) = rec.take() {
@@ -714,6 +841,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn veredicto_de_captura_congelada() {
+        // el caso real de WoW: el grabador 1,7 FPS reales (3 distintos en un segmento de 2 s), la pantalla 54 FPS
+        assert!(frozen_verdict(3, 2.0, 81, 1.5).is_some());
+        // pantalla realmente quieta (menú, pantalla de carga): ambos bajos → no es una avería
+        assert!(frozen_verdict(2, 2.0, 3, 1.5).is_none());
+        // el grabador va bien (48 FPS reales) → nada que hacer aunque la pantalla se mueva
+        assert!(frozen_verdict(96, 2.0, 70, 1.5).is_none());
+        // justo en los límites: grabador < 6 FPS y pantalla ≥ 12 FPS
+        assert!(frozen_verdict(11, 2.0, 18, 1.5).is_some()); // 5,5 y 12
+        assert!(frozen_verdict(12, 2.0, 18, 1.5).is_none()); // 6,0 ya no cuenta
+        assert!(frozen_verdict(4, 2.0, 17, 1.5).is_none()); // 11,3 de pantalla: demasiado poco para fiarse
+    }
 
     #[test]
     fn atajos_validos() {

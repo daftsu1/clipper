@@ -28,7 +28,10 @@ pub const RATE: u32 = 48_000;
 /// 20 ms por bloque.
 const FRAMES: usize = 960;
 /// Máximo de audio acumulado por pista antes de recortar lo más viejo (evita que la deriva de reloj crezca).
-const MAX_QUEUE_BLOCKS: usize = 10;
+/// Debe ser holgado: si ffmpeg se atasca unos cientos de ms (un juego que satura la GPU frena su bucle) el audio
+/// real se acumula aquí y se envía de golpe al volver. Con 200 ms (10 bloques) se descartaba audio y quedaban
+/// cortes de silencio de 150-400 ms en todas las pistas a la vez.
+const MAX_QUEUE_BLOCKS: usize = 100; // 2 s
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -87,7 +90,8 @@ pub fn specs_from_config(cfg: &Config) -> Vec<Spec> {
 /// Devuelve (opciones de entrada, filtro opcional, mapeos y códecs por pista).
 pub fn ffmpeg_audio_args(specs: &[Spec], kbps: u32) -> (Vec<String>, Vec<String>) {
     let k = specs.len();
-    let mut input: Vec<String> = ["-f", "f32le", "-ar"].iter().map(|s| s.to_string()).collect();
+    // -thread_queue_size: colchón de entrada de ffmpeg, para que siga leyendo la tubería aunque su bucle principal se atasque.
+    let mut input: Vec<String> = ["-thread_queue_size", "512", "-f", "f32le", "-ar"].iter().map(|s| s.to_string()).collect();
     input.push(RATE.to_string());
     input.push("-ac".into());
     input.push((k * 2).to_string());
@@ -195,6 +199,13 @@ pub fn foreground_fullscreen() -> Option<u32> {
 }
 
 /// Ejecutables que nunca cuentan como «juego» (el escritorio, el menú, Clipper y las apps con pista propia).
+/// Ejecutable del juego: la aplicación (que no sea del sistema) que ocupa toda la pantalla en primer plano.
+pub fn fullscreen_game_exe() -> Option<String> {
+    let pid = foreground_fullscreen()?;
+    let exe = snapshot().into_iter().find(|e| e.pid == pid)?.exe;
+    if excluded(&exe, &[]) { None } else { Some(exe) }
+}
+
 fn excluded(exe: &str, apps: &[String]) -> bool {
     const SYS: [&str; 9] = [
         "explorer.exe", "clipper.exe", "applicationframehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
@@ -460,8 +471,8 @@ impl Mixer {
                     let mut g = q.lock().unwrap();
                     let want = FRAMES * 2;
                     if g.len() > want * MAX_QUEUE_BLOCKS {
-                        // deriva de reloj: se descarta lo más viejo hasta dejar ~3 bloques
-                        let drop = g.len() - want * 3;
+                        // deriva de reloj (o atasco muy largo): se descarta lo más viejo hasta dejar ~5 bloques
+                        let drop = g.len() - want * 5;
                         g.drain(..drop);
                     }
                     for f in 0..FRAMES {
@@ -479,8 +490,8 @@ impl Mixer {
                 let now = Instant::now();
                 if next > now {
                     thread::sleep(next - now);
-                } else if now - next > Duration::from_millis(500) {
-                    next = now; // nos quedamos atrás (equipo suspendido…): no intentar recuperar
+                } else if now - next > Duration::from_millis(3000) {
+                    next = now; // nos quedamos atrás mucho rato (equipo suspendido…): no intentar recuperar
                 }
             }
         }));
