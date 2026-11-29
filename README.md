@@ -4,7 +4,7 @@ Grabador de clips **ligero** para Windows. Mantiene un búfer circular de tu pan
 como un MP4. Corre en la bandeja del sistema y se maneja desde una ventana propia: ver clips, recortarlos, comprimirlos para Discord y elegir
 qué audio se guarda.
 
-> **Estado: beta (v0.1.0).** Hecho para uso personal y probado en **un solo equipo** (Windows 11, Ryzen 7 5700X, RTX 5060). Funciona bien ahí, pero
+> **Estado: beta (v0.1.1).** Hecho para uso personal y probado en **un solo equipo** (Windows 11, Ryzen 7 5700X, RTX 5060). Funciona bien ahí, pero
 > es probable que encuentres cosas que fallan en otros equipos. **Sobre todo buscamos gente con una GPU AMD**: ver [Prueba con AMD](#prueba-con-amd-ayúdanos).
 
 ## Qué hace
@@ -111,7 +111,7 @@ Todo se cambia en la ventana (*Configuración → Guardar y aplicar*, que reinic
 | `discord_limit_mb` | Tamaño objetivo del botón *Para Discord* | 9.5 |
 | `theme` | `dark` o `light` | `dark` |
 
-Notas: AV1 suele pesar la mitad que H.264 a igual calidad, pero **con el mismo bitrate pesa más**: prueba con la mitad. `Alt + F9` no sirve de atajo si NVIDIA lo usa.
+Notas: AV1 solo funciona en NVIDIA RTX serie 40 o superior (en otras tarjetas, NVENC falla y Clipper pasa a CPU). AV1 suele pesar la mitad que H.264 a igual calidad, pero **con el mismo bitrate pesa más**: prueba con la mitad. `Alt + F9` no sirve de atajo si NVIDIA lo usa.
 
 ## Privacidad y seguridad
 

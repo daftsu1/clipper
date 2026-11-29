@@ -1,6 +1,6 @@
 [package]
 name = "clipper"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Grabador de clips ligero para Windows: búfer circular con ffmpeg, audio por aplicación, bandeja del sistema, atajo global y editor"
 license = "MIT"

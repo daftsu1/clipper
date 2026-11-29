@@ -1,4 +1,4 @@
-CLIPPER 0.1.0 (beta) - LEEME PRIMERO
+CLIPPER 0.1.1 (beta) - LEEME PRIMERO
 =====================================
 
 Clipper graba tu pantalla y tu audio en segundo plano. Cuando pasa algo que
@@ -35,7 +35,10 @@ Tampoco se ha probado con juegos con anticheat (Vanguard, EAC, BattlEye).
 QUE NECESITAS
 -------------
 - Windows 11 (recomendado) o Windows 10.
-- GPU NVIDIA: funciona a fondo (probado).
+- GPU NVIDIA: funciona a fondo (probado). Ten el driver de NVIDIA actualizado:
+  con uno muy viejo el codificador de la GPU no arranca y Clipper graba con el
+  procesador (gasta mas). AV1 solo funciona en RTX serie 40 o superior; en otras
+  tarjetas deja el codificador en "Automatico".
 - GPU AMD: EXPERIMENTAL, nunca se ha probado en una AMD real. Si tienes una,
   tu ayuda vale mucho: mira la seccion "Prueba con AMD" de LEEME.md.
 - Otra GPU (Intel...): funciona usando el procesador (mas consumo).
