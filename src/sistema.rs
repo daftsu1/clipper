@@ -233,10 +233,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hay_al_menos_una_gpu() {
-        // En cualquier Windows hay al menos un adaptador (aunque sea virtual); el de software se descarta.
+    fn nombres_de_gpu_limpios() {
+        // En una máquina virtual (como los runners de GitHub) el único adaptador puede ser el «Basic Render Driver»
+        // sin la marca de software; pick_for_gpus lo descarta por nombre. Aquí solo se exige que los nombres vengan limpios.
         let g = gpu_names();
-        assert!(g.iter().all(|n| !n.to_lowercase().contains("basic render")), "{g:?}");
+        assert!(g.iter().all(|n| !n.is_empty() && n.trim() == n && !n.contains('\0')), "{g:?}");
     }
 
     // Las siguientes tocan el sistema del usuario (registro, Papelera, portapapeles): se ejecutan a mano con
