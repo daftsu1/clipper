@@ -115,16 +115,20 @@ jobs:
             -FfmpegDir "$env:RUNNER_TEMP\ffmpeg-$env:FFMPEG_VERSION-full_build" -Out dist\zip
           "firmado=$($sig.Status -eq 'Valid')" >> $env:GITHUB_OUTPUT
 
-      - name: Prueba rápida del zip (graba 10 s sin GPU)
+      - name: Prueba rápida del zip (arranca y encuentra ffmpeg)
         run: |
           $d = "$env:RUNNER_TEMP\prueba"
           & "$env:SystemRoot\System32\tar.exe" -xf "dist\zip\Clipper-${{ steps.ver.outputs.version }}-win64.zip" -C $env:RUNNER_TEMP
           Rename-Item "$env:RUNNER_TEMP\Clipper-${{ steps.ver.outputs.version }}-win64" $d
-          # El runner no tiene GPU ni audio: se comprueba que arranca, que elige la CPU y que no falla al cerrar.
+          # El runner no tiene GPU ni dispositivo de audio, así que el clip no llega a grabarse (el selftest sale con 1).
+          # Se comprueba que el exe arranca, detecta la GPU, encuentra el ffmpeg del zip y termina solo.
           $p = Start-Process "$d\clipper.exe" -ArgumentList '--selftest','10' -WorkingDirectory $d -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'clipper --selftest no terminó en 2 min' }
-          Get-Content "$d\clipper.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
+          $log = Get-Content "$d\clipper.log" -Encoding utf8 -ErrorAction SilentlyContinue
+          $log | Select-Object -Last 15
           "código de salida: $($p.ExitCode)"
+          if (-not ($log -match 'GPU detectada')) { throw 'clipper.exe no llegó a detectar la GPU' }
+          if (-not ($log -match 'ffmpeg .*-i ddagrab')) { throw 'clipper.exe no lanzó ffmpeg' }
 
       - name: Subir zip como artefacto
         uses: actions/upload-artifact@v7
