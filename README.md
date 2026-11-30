@@ -40,8 +40,8 @@ Con el ajuste por defecto (`Automático`) Clipper mira tu GPU y elige. Si el cod
    Puedes cerrar la ventana: sigue grabando. Clic izquierdo en el icono de la bandeja la vuelve a abrir.
 3. El zip ya incluye `ffmpeg` (en `bin\`). Si prefieres el tuyo, quita esa carpeta y ten `ffmpeg` en el `PATH`.
 
-> **Aviso de Windows:** `clipper.exe` **no está firmado** (la firma de código cuesta dinero), así que SmartScreen puede mostrar «Windows protegió su PC» (*Más información → Ejecutar de todas formas*) y
-> algún antivirus puede marcarlo por error. El código fuente está aquí para que lo revises o lo compiles tú mismo. Cada release publica la **suma SHA-256** del zip.
+> **Aviso de Windows:** `clipper.exe` **aún no está firmado** (ver [Política de firma de código](#política-de-firma-de-código-code-signing-policy)), así que SmartScreen puede mostrar «Windows protegió su PC» (*Más información → Ejecutar de todas formas*) y
+> algún antivirus, Chrome incluido, puede marcarlo por error como virus (falso positivo). El código fuente está aquí para que lo revises o lo compiles tú mismo. Cada release publica la **suma SHA-256** del zip.
 >
 > **Juegos con anticheat (Vanguard, EAC, BattlEye…):** Clipper no se inyecta en los juegos (captura la pantalla con Windows y el audio por proceso), pero **no lo hemos probado con ningún anticheat**.
 > Si te preocupa, pruébalo primero con un juego sin anticheat.
@@ -148,15 +148,35 @@ Si tienes una Radeon:
 
 Aunque todo salga mal, tu informe nos sirve: dice exactamente qué hay que corregir.
 
+## Desinstalar
+
+Clipper no instala nada fuera de su carpeta. Para quitarlo:
+
+1. Si activaste *Iniciar con Windows*, desactívalo (ver [Iniciar con Windows](#iniciar-con-windows)).
+2. Cierra Clipper: icono de la bandeja → *Salir*.
+3. Borra la carpeta de Clipper (antes, guarda los clips de `clips\` que quieras conservar).
+
+## Política de firma de código (Code signing policy)
+
+- Cada release se compila **en GitHub Actions a partir de este repositorio** ([`release.yml`](.github/workflows/release.yml)), no en el equipo de nadie;
+  el zip lleva el `ffmpeg.exe` de la compilación de Gyan, verificado por su SHA-256. Cada release publica la suma SHA-256 del zip.
+- **Firma:** se está solicitando firma de código gratuita a [SignPath Foundation](https://signpath.org). Mientras no se apruebe, `clipper.exe` va **sin firmar**.
+  Cuando se apruebe, este apartado lo indicará así: *Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)*.
+- Solo se firma `clipper.exe`, que se compila desde este código. `bin\ffmpeg.exe` es de terceros y va tal cual lo publica su autor.
+- **Equipo y roles:** [@daftsu1](https://github.com/daftsu1) es el único mantenedor: autor de los cambios, revisor de las contribuciones externas (pull requests) y quien aprueba cada firma.
+- **Privacidad:** este programa no transfiere ninguna información a otros sistemas en red, salvo que lo pida expresamente el usuario o quien lo instala o maneja.
+  *(This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.)*
+
 ## Compilar desde el código fuente
 
-Requiere Rust con la toolchain `stable-x86_64-pc-windows-gnu` y un MinGW-w64 (por ejemplo WinLibs).
+Requiere Rust con la toolchain `stable-x86_64-pc-windows-gnu` y un MinGW-w64 (por ejemplo WinLibs) en el `PATH`: aporta el enlazador y `windres`,
+que incrusta en el exe el icono y los datos de versión (sin `windres` compila igual, pero sin ellos).
 
 ```
 cargo build --release
 ```
 
-El ejecutable queda en `target\release\clipper.exe`. Para ejecutarlo hace falta un `ffmpeg` (en `bin\ffmpeg.exe` junto al exe, o en el `PATH`). Útil para depurar:
+El ejecutable queda en `target\release\clipper.exe`. El zip del release se arma con `scripts\empaquetar.ps1`. Para ejecutarlo hace falta un `ffmpeg` (en `bin\ffmpeg.exe` junto al exe, o en el `PATH`). Útil para depurar:
 `clipper.exe --ui` (solo la interfaz) y `clipper.exe --selftest 15` (graba 15 s, guarda un clip y sale).
 
 ## Licencia

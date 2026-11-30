@@ -1,0 +1,149 @@
+# Compila Clipper en un runner de GitHub (Windows), ejecuta los tests, lo firma con SignPath (si está
+# configurado) y arma el zip del release con ffmpeg.
+#
+# - Al subir un tag vX.Y.Z: crea un release en BORRADOR con el zip y su SHA-256. Se publica a mano desde GitHub.
+# - "Run workflow" (manual): solo deja el zip como artefacto descargable de la ejecución, sin release.
+#
+# Firma (SignPath Foundation): se activa sola cuando existe la variable de repositorio SIGNPATH_ORGANIZATION_ID
+# y el secreto SIGNPATH_API_TOKEN (Settings → Secrets and variables → Actions). Sin ellos, el exe va sin firmar.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # crear el borrador del release
+  actions: read     # SignPath descarga el artefacto sin firmar de esta ejecución
+
+env:
+  FFMPEG_VERSION: 9.0.2
+  # Compilación "full" de Gyan (la misma que se probó): https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2
+  FFMPEG_ZIP_SHA256: 759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b
+  FFMPEG_EXE_SHA256: 589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Versión
+        id: ver
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") {
+            throw "El tag $env:GITHUB_REF_NAME no coincide con la versión de Cargo.toml ($v)"
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: MinGW (enlazador y windres)
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Rust (toolchain GNU, como en local)
+        run: |
+          "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" >> $env:GITHUB_PATH
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+          rustc --version
+
+      - name: Tests
+        run: cargo test --release --locked
+
+      - name: Compilar
+        env:
+          CLIPPER_REQUIRE_RESOURCES: '1'
+        run: |
+          # Quita del exe las rutas del runner (las de las dependencias y del repositorio).
+          $env:RUSTFLAGS = "--remap-path-prefix=$env:GITHUB_WORKSPACE=clipper --remap-path-prefix=$env:USERPROFILE\.cargo=cargo --remap-path-prefix=$env:USERPROFILE\.rustup=rustup"
+          cargo build --release --locked
+          New-Item -ItemType Directory -Force dist\sin-firmar | Out-Null
+          Copy-Item target\release\clipper.exe dist\sin-firmar\clipper.exe
+          (Get-Item dist\sin-firmar\clipper.exe).VersionInfo | Format-List ProductName, ProductVersion, FileDescription
+
+      - name: Subir exe sin firmar
+        id: sin-firmar
+        uses: actions/upload-artifact@v7
+        with:
+          name: clipper-sin-firmar
+          path: dist/sin-firmar/clipper.exe
+          if-no-files-found: error
+
+      - name: Firmar con SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: clipper
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY || 'release-signing' }}
+          github-artifact-id: ${{ steps.sin-firmar.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600   # cada firma requiere aprobación manual en SignPath
+          output-artifact-directory: dist/firmado
+          parameters: |
+            version: ${{ toJSON(steps.ver.outputs.version) }}
+
+      - name: Descargar ffmpeg (verificado por SHA-256)
+        run: |
+          $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
+          Invoke-WebRequest "https://github.com/GyanD/codexffmpeg/releases/download/$env:FFMPEG_VERSION/ffmpeg-$env:FFMPEG_VERSION-full_build.zip" -OutFile $zip
+          $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $env:FFMPEG_ZIP_SHA256) { throw "SHA-256 del zip de ffmpeg inesperado: $h" }
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $env:RUNNER_TEMP   # bsdtar de Windows (el tar de Git no abre zip)
+          $dir = "$env:RUNNER_TEMP\ffmpeg-$env:FFMPEG_VERSION-full_build"
+          $h = (Get-FileHash "$dir\bin\ffmpeg.exe" -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $env:FFMPEG_EXE_SHA256) { throw "SHA-256 de ffmpeg.exe inesperado: $h" }
+
+      - name: Armar el zip
+        id: zip
+        run: |
+          $exe = if (Test-Path dist\firmado\clipper.exe) { 'dist\firmado\clipper.exe' } else { 'dist\sin-firmar\clipper.exe' }
+          $sig = Get-AuthenticodeSignature $exe
+          "Firma del exe: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          ./scripts/empaquetar.ps1 -Version '${{ steps.ver.outputs.version }}' -Exe $exe `
+            -FfmpegDir "$env:RUNNER_TEMP\ffmpeg-$env:FFMPEG_VERSION-full_build" -Out dist\zip
+          "firmado=$($sig.Status -eq 'Valid')" >> $env:GITHUB_OUTPUT
+
+      - name: Prueba rápida del zip (graba 10 s sin GPU)
+        run: |
+          $d = "$env:RUNNER_TEMP\prueba"
+          & "$env:SystemRoot\System32\tar.exe" -xf "dist\zip\Clipper-${{ steps.ver.outputs.version }}-win64.zip" -C $env:RUNNER_TEMP
+          Rename-Item "$env:RUNNER_TEMP\Clipper-${{ steps.ver.outputs.version }}-win64" $d
+          # El runner no tiene GPU ni audio: se comprueba que arranca, que elige la CPU y que no falla al cerrar.
+          $p = Start-Process "$d\clipper.exe" -ArgumentList '--selftest','10' -WorkingDirectory $d -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'clipper --selftest no terminó en 2 min' }
+          Get-Content "$d\clipper.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
+          "código de salida: $($p.ExitCode)"
+
+      - name: Subir zip como artefacto
+        uses: actions/upload-artifact@v7
+        with:
+          name: Clipper-${{ steps.ver.outputs.version }}-win64
+          path: dist/zip/*
+          if-no-files-found: error
+
+      - name: Crear release en borrador
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          $notes = "docs\RELEASE_NOTES_v$v.md"
+          $body = if (Test-Path $notes) { Get-Content $notes -Raw -Encoding utf8 } else { "# Clipper v$v`n" }
+          $sha = (Get-Content "dist\zip\Clipper-$v-win64.zip.sha256" -Raw).Split(' ')[0]
+          $firma = if ('${{ steps.zip.outputs.firmado }}' -eq 'True') { 'firmado por SignPath Foundation' } else { 'sin firmar' }
+          $body += "`n---`nCompilado en GitHub Actions ([ejecución](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})); ``clipper.exe`` $firma.`n`nSHA-256 de ``Clipper-$v-win64.zip``: ``$sha```n"
+          Set-Content "$env:RUNNER_TEMP\notas.md" $body -Encoding utf8
+          gh release create "v$v" --draft --verify-tag --title "Clipper v$v (beta)" --notes-file "$env:RUNNER_TEMP\notas.md" `
+            "dist\zip\Clipper-$v-win64.zip" "dist\zip\Clipper-$v-win64.zip.sha256"

@@ -18,3 +18,5 @@ bin/
 *.exe
 /release/
 *.zip
+/target_ci
+/dist

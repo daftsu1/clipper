@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Configuración de artefacto para SignPath (copia de referencia: la que vale es la que se guarda en el proyecto "clipper" de SignPath).
+  El artefacto es el que sube el paso "Subir exe sin firmar" de .github/workflows/release.yml: un zip con clipper.exe en la raíz.
+  El workflow pasa el parámetro "version" (la de Cargo.toml); los datos de versión del exe los pone build.rs.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="clipper.exe" product-name="Clipper" product-version="${version}" file-version="${version}" original-filename="clipper.exe">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
