@@ -4,7 +4,7 @@ Grabador de clips **ligero** para Windows. Mantiene un búfer circular de tu pan
 como un MP4. Corre en la bandeja del sistema y se maneja desde una ventana propia: ver clips, recortarlos, comprimirlos para Discord y elegir
 qué audio se guarda.
 
-> **Estado: beta (v0.1.1).** Hecho para uso personal y probado en **un solo equipo** (Windows 11, Ryzen 7 5700X, RTX 5060). Funciona bien ahí, pero
+> **Estado: beta (v0.1.2).** Hecho para uso personal y probado en **un solo equipo** (Windows 11, Ryzen 7 5700X, RTX 5060). Funciona bien ahí, pero
 > es probable que encuentres cosas que fallan en otros equipos. **Sobre todo buscamos gente con una GPU AMD**: ver [Prueba con AMD](#prueba-con-amd-ayúdanos).
 
 ## Qué hace
@@ -118,7 +118,8 @@ Notas: AV1 solo funciona en NVIDIA RTX serie 40 o superior (en otras tarjetas, N
 - No hay telemetría ni conexiones a Internet. La ventana habla con un servidor que corre **dentro del propio programa**, solo en `127.0.0.1` (tu equipo), con un token aleatorio en cada arranque.
 - El micrófono está **apagado por defecto**. La pista de micrófono solo existe si lo activas tú.
 - Los clips y la configuración nunca salen de tu carpeta. Se usa la Papelera de reciclaje, nunca el borrado definitivo, y Clipper **no borra clips por su cuenta**.
-- Para copiar el archivo al portapapeles, elegir carpeta y enviar a la Papelera usa PowerShell; «Mostrar en carpeta» abre el Explorador; el inicio con Windows usa `reg.exe`.
+- Clipper solo lanza dos programas: `ffmpeg` (graba y exporta) y el Explorador («Mostrar en carpeta»). Copiar al portapapeles, elegir carpeta, enviar a la Papelera,
+  detectar la GPU y el inicio con Windows usan directamente las funciones de Windows (desde la v0.1.2 ya no se abre PowerShell ni `reg.exe`).
   Todo el código está en este repositorio para que lo revises.
 
 ## Solución de problemas

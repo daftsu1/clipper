@@ -19,7 +19,7 @@ use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEM
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
-use crate::{encoding, load_config, log, resolve_paths, save_clip, silent_cmd, Config, Paths};
+use crate::{encoding, load_config, log, resolve_paths, save_clip, silent_cmd, sistema, Config, Paths};
 
 const PAGE: &str = include_str!("ui.html");
 
@@ -833,7 +833,6 @@ fn write_config(dir: &Path, c: &Config) -> Result<(), String> {
     fs::write(dir.join("config.json"), json).map_err(|e| format!("no pude guardar config.json: {e}")) // sin BOM
 }
 
-const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_NAME: &str = "Clipper";
 
 /// Argumento con el que Windows inicia Clipper al abrir sesión: arranca sin abrir la ventana.
@@ -842,10 +841,7 @@ pub const BACKGROUND_ARG: &str = "--background";
 
 /// Valor actual de la clave Run de Clipper (en minúsculas), si existe.
 fn autostart_value() -> Option<String> {
-    match silent_cmd(Path::new("reg.exe")).args(["query", RUN_KEY, "/v", RUN_NAME]).stdin(Stdio::null()).output() {
-        Ok(o) if o.status.success() => Some(String::from_utf8_lossy(&o.stdout).to_lowercase()),
-        _ => None,
-    }
+    sistema::run_value(RUN_NAME).map(|v| v.to_lowercase())
 }
 
 /// ¿Está este ejecutable registrado para iniciar con Windows (clave Run del usuario)?
@@ -872,52 +868,26 @@ fn needs_background_arg(run_value: &str, exe_lower: &str) -> bool {
 
 /// Activa o quita el inicio con Windows. Solo toca el valor «Clipper» de la clave Run del usuario actual.
 fn set_autostart(on: bool) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut c = silent_cmd(Path::new("reg.exe"));
     if on {
-        c.args(["add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d"]).arg(format!("\"{}\" {BACKGROUND_ARG}", exe.display())).arg("/f");
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        sistema::set_run_value(RUN_NAME, &format!("\"{}\" {BACKGROUND_ARG}", exe.display()))?;
     } else {
-        c.args(["delete", RUN_KEY, "/v", RUN_NAME, "/f"]);
+        sistema::delete_run_value(RUN_NAME)?; // no es error si ya no existía
     }
-    let out = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     if autostart_enabled() == on {
-        return Ok(()); // incluye quitar un valor que ya no existía
+        Ok(())
+    } else {
+        Err("no se pudo cambiar la clave de inicio".into())
     }
-    let why = String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("").trim().to_string();
-    Err(if why.is_empty() { "no se pudo cambiar la clave de inicio".into() } else { why })
 }
 
 /// Envía un archivo a la Papelera de reciclaje (recuperable), sin diálogos ni confirmación del sistema.
 fn trash(path: &Path) -> Result<(), String> {
-    let script = "Add-Type -AssemblyName Microsoft.VisualBasic; \
-        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:CLIPPER_FILE,'OnlyErrorDialogs','SendToRecycleBin')";
-    let out = silent_cmd(Path::new("powershell.exe"))
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("CLIPPER_FILE", path)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() && !path.exists() {
-        Ok(())
-    } else {
-        let why = String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("").trim().to_string();
-        Err(if why.is_empty() { "no se pudo mover a la papelera".into() } else { why })
-    }
+    sistema::to_recycle_bin(path)
 }
 
 fn pick_folder(initial: &str) -> Option<String> {
-    let script = "Add-Type -AssemblyName System.Windows.Forms; $f=New-Object System.Windows.Forms.Form; $f.TopMost=$true; \
-        $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Carpeta de clips'; \
-        if($env:CLIPPER_INIT -and (Test-Path -LiteralPath $env:CLIPPER_INIT)){ $d.SelectedPath=$env:CLIPPER_INIT }; \
-        if($d.ShowDialog($f) -eq 'OK'){ [Console]::Out.Write($d.SelectedPath) }";
-    let out = silent_cmd(Path::new("powershell.exe"))
-        .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
-        .env("CLIPPER_INIT", initial)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() { None } else { Some(s) }
+    sistema::pick_folder(initial)
 }
 
 fn handle(mut stream: TcpStream, ui: Arc<Ui>) {
@@ -1045,19 +1015,12 @@ fn handle(mut stream: TcpStream, ui: Arc<Ui>) {
             let r = body();
             match r["file"].as_str().and_then(|n| clip_path(&ctx, n)) {
                 Some(p) => {
-                    // Set-Clipboard -LiteralPath deja el archivo en el portapapeles como al copiarlo en el Explorador.
-                    // La ruta viaja por una variable de entorno: con -Command, PowerShell no rellena $args.
-                    let out = silent_cmd(Path::new("powershell.exe"))
-                        .args(["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -LiteralPath $env:CLIPPER_FILE"])
-                        .env("CLIPPER_FILE", &p)
-                        .stdin(Stdio::null())
-                        .output();
-                    let ok = out.as_ref().map(|o| o.status.success()).unwrap_or(false);
-                    if ok {
-                        log(&ctx.paths.log, &format!("archivo copiado al portapapeles: {}", p.file_name().unwrap_or_default().to_string_lossy()));
-                    } else {
-                        let why = out.map(|o| String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("").to_string()).unwrap_or_default();
-                        log(&ctx.paths.log, &format!("no pude copiar al portapapeles: {why}"));
+                    // Deja el archivo en el portapapeles como al copiarlo en el Explorador.
+                    let r = sistema::copy_file_to_clipboard(&p);
+                    let ok = r.is_ok();
+                    match r {
+                        Ok(()) => log(&ctx.paths.log, &format!("archivo copiado al portapapeles: {}", p.file_name().unwrap_or_default().to_string_lossy())),
+                        Err(why) => log(&ctx.paths.log, &format!("no pude copiar al portapapeles: {why}")),
                     }
                     respond_json(&mut stream, &json!({"ok": ok}))
                 }
@@ -1178,7 +1141,7 @@ pub fn open_url(dir: &Path, url: &str) {
             .args(["--window-size=1100,780", "--no-first-run", "--no-default-browser-check", "--disable-extensions"])
             .spawn();
     } else {
-        let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+        sistema::shell_open(url);
     }
 }
 

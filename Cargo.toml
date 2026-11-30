@@ -1,6 +1,6 @@
 [package]
 name = "clipper"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Grabador de clips ligero para Windows: búfer circular con ffmpeg, audio por aplicación, bandeja del sistema, atajo global y editor"
 license = "MIT"
@@ -23,6 +23,15 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Gdi",
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_Diagnostics_Debug",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
 ] }
 
 [build-dependencies]

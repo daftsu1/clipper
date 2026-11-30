@@ -1,4 +1,4 @@
-CLIPPER 0.1.1 (beta) - LEEME PRIMERO
+CLIPPER 0.1.2 (beta) - LEEME PRIMERO
 =====================================
 
 Clipper graba tu pantalla y tu audio en segundo plano. Cuando pasa algo que
@@ -25,9 +25,10 @@ clic derecho en el icono de la bandeja -> Salir.
 
 AVISO DE WINDOWS (es normal)
 ----------------------------
-clipper.exe NO esta firmado digitalmente (la firma cuesta dinero), asi que Windows
+clipper.exe aun NO esta firmado digitalmente, asi que Windows
 puede mostrar "Windows protegio su PC": pulsa "Mas informacion" y luego
-"Ejecutar de todas formas". Algun antivirus podria marcarlo por error.
+"Ejecutar de todas formas". Algun antivirus (o Chrome, con "Virus detectado")
+podria marcarlo por error: es un falso positivo.
 El codigo fuente es publico y puedes revisarlo o compilarlo tu mismo.
 Tampoco se ha probado con juegos con anticheat (Vanguard, EAC, BattlEye).
 

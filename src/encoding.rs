@@ -3,11 +3,9 @@
 //   - AMF (AMD): EXPERIMENTAL. No se ha podido probar en una GPU AMD; los fotogramas se bajan a memoria
 //     (hwdownload) porque la ruta directa d3d11 → AMF tiene fallos conocidos.
 //   - CPU (libx264): funciona en cualquier PC pero usa bastante más procesador.
-use std::path::Path;
-use std::process::Stdio;
 use std::sync::OnceLock;
 
-use crate::{silent_cmd, Config};
+use crate::Config;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Family {
@@ -48,22 +46,11 @@ pub fn pick_for_gpus(names: &[String]) -> &'static str {
     }
 }
 
-fn gpu_names() -> Vec<String> {
-    let out = silent_cmd(Path::new("powershell.exe"))
-        .args(["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }"])
-        .stdin(Stdio::null())
-        .output();
-    match out {
-        Ok(o) => String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
-        Err(_) => Vec::new(),
-    }
-}
-
 /// Detección (una sola vez por ejecución) del codificador adecuado y las GPU vistas, para el registro.
 fn detect() -> &'static (String, Vec<String>) {
     static D: OnceLock<(String, Vec<String>)> = OnceLock::new();
     D.get_or_init(|| {
-        let names = gpu_names();
+        let names = crate::sistema::gpu_names();
         (pick_for_gpus(&names).to_string(), names)
     })
 }
